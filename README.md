@@ -31,3 +31,56 @@ herdr plugin action invoke herdr.oz.run-cloud  --plugin herdr.oz   # cloud
 Or bind a key to `herdr.oz.run` in your Herdr `config.toml` to run Oz on the selection with one keystroke.
 
 The plugin splits a sibling pane beside the focused one (preserving its cwd, keeping focus on the caller), dispatches Oz there, and prints the pane id it ran in.
+
+## Configuration (environment variables)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `OZ_OUTPUT_FORMAT` | `pretty` | `--output-format` passed to `oz` (see below) |
+| `OZ_NAME` | `herdr-oz` | `--name` label, shown in `oz run list` |
+
+```bash
+OZ_OUTPUT_FORMAT=text herdr plugin action invoke herdr.oz.run --plugin herdr.oz
+```
+
+### Output formats
+
+`oz` supports four output formats via `--output-format` (or `OZ_OUTPUT_FORMAT`):
+
+| Format | What the pane shows | Use when |
+|---|---|---|
+| `pretty` (default) | Full agent UI: reasoning, tool calls, status lines | Watching the agent work / debugging |
+| `text` | Plain text - Run ID header + the agent's output, no UI chrome | Cleaner pane for a human watching |
+| `json` | NDJSON event stream, one JSON object per line | Programmatic capture / orchestration |
+| `ndjson` | Explicit streaming variant of `json` | Same |
+
+For machine consumption, use `json` and redirect to a file. Each line is an event; the agent's final text is on events with `"type":"agent"`:
+
+```jsonl
+{"type":"system","event_type":"run_started","run_id":"019f9...","run_url":"https://oz.warp.dev/runs/019f9..."}
+{"type":"system","event_type":"conversation_started","conversation_id":"..."}
+{"type":"agent","text":"<the answer>\n"}
+```
+
+Parse it with `jq`:
+
+```bash
+# the agent's final message
+jq -rs 'map(select(.type=="agent")) | last | .text // empty' run.ndjson
+# the run id (for follow-up queries)
+jq -rs 'map(select(.event_type=="run_started")) | first | .run_id // empty' run.ndjson
+```
+
+### Observability
+
+Every run is labeled (`--name`) and queryable after the fact. Given a `run_id` (from the `run_started` event above):
+
+```bash
+oz run get <run_id> --output-format json    # run_time, cost, session link, artifacts
+oz run list --limit 20                       # recent runs
+```
+
+### Notes
+
+- Oz is one-shot: each invocation runs a single task in its own pane; there is no persistent, multi-turn session to drive through Herdr's agent lifecycle.
+- Oz renders to the visible screen, so `herdr pane read --source recent-unwrapped` may return empty for an Oz pane. Use `--source visible` to read its output.

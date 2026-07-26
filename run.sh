@@ -9,11 +9,24 @@
 # Oz is one-shot (`oz agent run --prompt`), so each invocation runs one task in
 # its own pane and returns to the shell prompt when done. Herdr does not detect
 # Oz as a native agent kind, so this plugin launches and monitors via panes only.
+#
+# Environment knobs:
+#   OZ_OUTPUT_FORMAT  --output-format passed to oz (pretty|text|json|ndjson).
+#                       Default: pretty. Try `text` for a less cluttered pane, or
+#                       `json` to emit a parseable NDJSON event stream you can
+#                       redirect to a file and read back with jq.
+#   OZ_NAME           --name passed to oz, labeling the run in `oz run list`.
+#                       Default: herdr-oz.
 
 set -eu
 
 HERDR="${HERDR_BIN_PATH:-herdr}"
 mode="${1:-run}"   # "run" -> oz agent run ; "cloud" -> oz agent run-cloud
+
+command -v oz >/dev/null 2>&1 || {
+  echo "herdr.oz.$mode: \`oz\` not found on PATH. Install the Warp Oz CLI first." >&2
+  exit 1
+}
 
 # Parse the plugin context JSON for the selected-text prompt and the focused pane cwd.
 prompt=""
@@ -47,12 +60,14 @@ pane="$(printf '%s' "$split" | python3 -c 'import json,sys;print(json.load(sys.s
 
 # Single-quote-escape the prompt, then dispatch oz in the new pane.
 esc="$(printf '%s' "$prompt" | sed "s/'/'\\\\''/g")"
+fmt="${OZ_OUTPUT_FORMAT:-pretty}"
+name="${OZ_NAME:-herdr-oz}"
 if [ "$mode" = "cloud" ]; then
-  oz_cmd="oz agent run-cloud --prompt '$esc'"
+  oz_cmd="oz agent run-cloud --output-format '$fmt' --name '$name' --prompt '$esc'"
 else
-  oz_cmd="oz agent run --prompt '$esc'"
+  oz_cmd="oz agent run --output-format '$fmt' --name '$name' --prompt '$esc'"
 fi
 "$HERDR" pane run "$pane" "$oz_cmd"
 
-echo "oz dispatched in pane $pane ($mode)"
+echo "oz dispatched in pane $pane ($mode, fmt=$fmt, name=$name)"
 echo "$pane"
