@@ -8,7 +8,8 @@
 #
 # Oz is one-shot (`oz agent run --prompt`), so each invocation runs one task in
 # its own pane and returns to the shell prompt when done. Herdr does not detect
-# Oz as a native agent kind, so this plugin launches and monitors via panes only.
+# Oz as a native agent kind, so this plugin launches and monitors it via panes
+# only.
 #
 # Environment knobs:
 #   OZ_OUTPUT_FORMAT  --output-format passed to oz (pretty|text|json|ndjson).
@@ -17,6 +18,14 @@
 #                       redirect to a file and read back with jq.
 #   OZ_NAME           --name passed to oz, labeling the run in `oz run list`.
 #                       Default: herdr-oz.
+#   OZ_CAPTURE_DIR    If set (local `run` only), switch to capture mode: force
+#                       --output-format json, redirect the pane's oz output to
+#                       `<dir>/<name>-<ts>-<pid>.ndjson`, and write the exit code
+#                       to a sibling `.exit` file. The plugin then prints
+#                       machine-readable paths (oz_capture_ndjson / _exit / _pane)
+#                       so a driver can poll the `.exit` file for completion and
+#                       jq-parse the `.ndjson` without scraping the pane. Cloud
+#                       runs are async, so capture mode does not apply there.
 
 set -eu
 
@@ -62,12 +71,29 @@ pane="$(printf '%s' "$split" | python3 -c 'import json,sys;print(json.load(sys.s
 esc="$(printf '%s' "$prompt" | sed "s/'/'\\\\''/g")"
 fmt="${OZ_OUTPUT_FORMAT:-pretty}"
 name="${OZ_NAME:-herdr-oz}"
+capture_dir="${OZ_CAPTURE_DIR:-}"
+
 if [ "$mode" = "cloud" ]; then
+  # Cloud runs are dispatched async; their result is fetched later via
+  # `oz run get <id>` / `oz run message watch`, not by capturing pane stdout.
   oz_cmd="oz agent run-cloud --output-format '$fmt' --name '$name' --prompt '$esc'"
+  "$HERDR" pane run "$pane" "$oz_cmd"
+  echo "oz dispatched in pane $pane (cloud, fmt=$fmt, name=$name)"
+  echo "$pane"
+elif [ -n "$capture_dir" ]; then
+  # Capture mode (local): json to a file + exit-code sentinel for a driver to poll.
+  mkdir -p "$capture_dir"
+  base="$capture_dir/${name}-$(date +%Y%m%d-%H%M%S)-$$"
+  ndjson="$base.ndjson"
+  exitfile="$base.exit"
+  oz_cmd="oz agent run --output-format json --name '$name' --prompt '$esc' > '$ndjson' 2>&1; printf '%s\n' \$? > '$exitfile'"
+  "$HERDR" pane run "$pane" "$oz_cmd"
+  echo "oz_capture_pane=$pane"
+  echo "oz_capture_ndjson=$ndjson"
+  echo "oz_capture_exit=$exitfile"
 else
   oz_cmd="oz agent run --output-format '$fmt' --name '$name' --prompt '$esc'"
+  "$HERDR" pane run "$pane" "$oz_cmd"
+  echo "oz dispatched in pane $pane (run, fmt=$fmt, name=$name)"
+  echo "$pane"
 fi
-"$HERDR" pane run "$pane" "$oz_cmd"
-
-echo "oz dispatched in pane $pane ($mode, fmt=$fmt, name=$name)"
-echo "$pane"

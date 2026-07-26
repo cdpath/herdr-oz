@@ -38,6 +38,7 @@ The plugin splits a sibling pane beside the focused one (preserving its cwd, kee
 |---|---|---|
 | `OZ_OUTPUT_FORMAT` | `pretty` | `--output-format` passed to `oz` (see below) |
 | `OZ_NAME` | `herdr-oz` | `--name` label, shown in `oz run list` |
+| `OZ_CAPTURE_DIR` | _unset_ | If set, local `run` switches to capture mode (see below) |
 
 ```bash
 OZ_OUTPUT_FORMAT=text herdr plugin action invoke herdr.oz.run --plugin herdr.oz
@@ -70,6 +71,30 @@ jq -rs 'map(select(.type=="agent")) | last | .text // empty' run.ndjson
 # the run id (for follow-up queries)
 jq -rs 'map(select(.event_type=="run_started")) | first | .run_id // empty' run.ndjson
 ```
+
+### Capture mode (for drivers / orchestration)
+
+Reading a pane (even in `json`) is lossy and token-heavy. Set `OZ_CAPTURE_DIR` to switch the **local `run`** action into capture mode: the pane runs `oz agent run --output-format json` redirected to a file, plus an exit-code sentinel, and the plugin prints machine-readable paths. A driver polls the `.exit` file for completion, then `jq`-parses the `.ndjson` - no pane scraping, no sentinel/echo collision.
+
+```bash
+OZ_CAPTURE_DIR=/tmp/ozfleet herdr plugin action invoke herdr.oz.run --plugin herdr.oz
+# prints:
+#   oz_capture_pane=wP:p3
+#   oz_capture_ndjson=/tmp/ozfleet/herdr-oz-20260726-230500-12345.ndjson
+#   oz_capture_exit=/tmp/ozfleet/herdr-oz-20260726-230500-12345.exit
+```
+
+Driver side:
+
+```bash
+# wait for completion (oz is synchronous, so .exit appears once it finishes)
+while [ ! -f "$exitfile" ]; do sleep 0.5; done
+exit_code=$(cat "$exitfile")
+run_id=$(jq -rs 'map(select(.event_type=="run_started")) | first | .run_id // empty' "$ndjson")
+answer=$(jq -rs 'map(select(.type=="agent")) | last | .text // empty' "$ndjson")
+```
+
+Note: capture mode applies to local `run` only. Cloud runs are async - take the `run_id` from their output and use `oz run get` / `oz run message watch` instead.
 
 ### Observability
 
